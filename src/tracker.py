@@ -41,6 +41,7 @@ class ActiveTripTracker:
     is_canceled: bool = False
     has_vehicle_position: bool = False
     last_seen_timestamp: int = 0
+    last_seen_tod_seconds: int = 0
     seen_in_current_tick: bool = False
     missed_ticks: int = 0
 
@@ -319,7 +320,12 @@ class TripStateManager:
         to_evict: list[str] = []
 
         for instance_id, tracker in self.active_trips.items():
-            if not tracker.seen_in_current_tick:
+            if tracker.seen_in_current_tick:
+                tod = current_time_seconds
+                if tracker.scheduled_end_seconds >= 86400 and tod < 43200:
+                    tod += 86400
+                tracker.last_seen_tod_seconds = tod
+            else:
                 tracker.missed_ticks += 1
 
             should_finalize = False
@@ -381,17 +387,23 @@ class TripStateManager:
                         tracker.direction_id,
                     ))
                 else:
-                    # Did the vehicle physically progress near the terminus?
-                    # Allow a small buffer (last 15% or 3 stops) since drivers/feeds often
-                    # drop updates just before reaching the final terminus stop.
+                    # Did the vehicle reach near the terminus (by stop sequence OR by running
+                    # all the way up to its scheduled end window)?
+                    # Note: NTA's Vehicles feed omits current_stop_sequence, so time-of-day
+                    # completion is essential for trips tracked primarily via GPS.
                     terminus_threshold = max(
                         1,
                         min(tracker.total_stops - 3, int(tracker.total_stops * 0.85)),
                     )
-                    reached_terminus = (
+                    reached_by_stops = (
                         tracker.total_stops > 0
                         and tracker.max_progress_sequence >= terminus_threshold
                     )
+                    reached_by_time = (
+                        tracker.last_seen_tod_seconds > 0
+                        and tracker.last_seen_tod_seconds >= (tracker.scheduled_end_seconds - 420)
+                    )
+                    reached_terminus = reached_by_stops or reached_by_time
 
                     if reached_terminus:
                         _, end_delay, _, _, _ = self._compute_trip_metrics_and_segments(tracker)
