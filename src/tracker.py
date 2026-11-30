@@ -32,6 +32,7 @@ class ActiveTripTracker:
     total_stops: int
 
     # Static schedule context (enriched at registration time from static_trips/stops)
+    route_type: int = 3  # 0: Tram, 2: Rail, 3: Bus
     trip_headsign: str | None = None
     first_stop_name: str | None = None
 
@@ -108,6 +109,7 @@ class TripStateManager:
         first_stop_id: str,
         last_stop_id: str,
         total_stops: int,
+        route_type: int = 3,
         trip_headsign: str | None = None,
         first_stop_name: str | None = None,
     ) -> ActiveTripTracker | None:
@@ -127,6 +129,7 @@ class TripStateManager:
                 first_stop_id=first_stop_id,
                 last_stop_id=last_stop_id,
                 total_stops=total_stops,
+                route_type=route_type,
                 trip_headsign=trip_headsign,
                 first_stop_name=first_stop_name,
             )
@@ -164,6 +167,7 @@ class TripStateManager:
                     first_stop_id=meta["first_stop_id"],
                     last_stop_id=meta["last_stop_id"],
                     total_stops=meta["total_stops"],
+                    route_type=meta.get("route_type", 3),
                     trip_headsign=meta.get("trip_headsign"),
                     first_stop_name=meta.get("first_stop_name"),
                 )
@@ -247,6 +251,7 @@ class TripStateManager:
                     first_stop_id=meta["first_stop_id"],
                     last_stop_id=meta["last_stop_id"],
                     total_stops=meta["total_stops"],
+                    route_type=meta.get("route_type", 3),
                     trip_headsign=meta.get("trip_headsign"),
                     first_stop_name=meta.get("first_stop_name"),
                 )
@@ -359,9 +364,12 @@ class TripStateManager:
             elif tracker.is_active and (
                 tracker.missed_ticks >= self.missed_ticks_threshold or force_all
             ):
-                # Check if the trip actually had physical operation (GPS/vehicle_id or multi-stop progress)
+                # Check if the trip actually had physical operation.
+                # Note: Irish Rail (route_type == 2) does not emit vehicle_id or
+                # VehiclePositions in NTA GTFS-R, so live TripUpdates count as active.
                 has_physical_proof = (
-                    tracker.has_vehicle_position
+                    tracker.route_type == 2
+                    or tracker.has_vehicle_position
                     or tracker.vehicle_id is not None
                     or tracker.operated_stop_count >= 4
                 )
@@ -389,11 +397,9 @@ class TripStateManager:
                 else:
                     # Did the vehicle reach near the terminus (by stop sequence OR by running
                     # all the way up to its scheduled end window)?
-                    # Note: NTA's Vehicles feed omits current_stop_sequence, so time-of-day
-                    # completion is essential for trips tracked primarily via GPS.
                     terminus_threshold = max(
                         1,
-                        min(tracker.total_stops - 3, int(tracker.total_stops * 0.85)),
+                        min(tracker.total_stops - 4, int(tracker.total_stops * 0.80)),
                     )
                     reached_by_stops = (
                         tracker.total_stops > 0
@@ -401,7 +407,7 @@ class TripStateManager:
                     )
                     reached_by_time = (
                         tracker.last_seen_tod_seconds > 0
-                        and tracker.last_seen_tod_seconds >= (tracker.scheduled_end_seconds - 420)
+                        and tracker.last_seen_tod_seconds >= (tracker.scheduled_end_seconds - 600)
                     )
                     reached_terminus = reached_by_stops or reached_by_time
 
