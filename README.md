@@ -74,14 +74,64 @@ pip install -r requirements.txt
 pytest -v
 ```
 
-### 3. Run with Docker Compose
+### 3. Run with Docker / Podman Compose
 ```bash
 docker compose up -d
+# or with Podman:
+podman compose up -d
 ```
 Inspect poller logs:
 ```bash
 docker compose logs -f poller
+# or: podman logs -f nta-poller
 ```
+
+### 4. Querying Stats from the CLI
+```bash
+./scripts/stats.sh              # Network overview, worst routes, cancellations, bottlenecks
+./scripts/route_stats.sh 38D    # Single-route deep dive (optional date: ./scripts/route_stats.sh 38D 2026-12-14)
+```
+
+---
+
+## Updating the Image & Database Safely (Preserving Persistent Data)
+
+Your SQLite database (`/app/data/nta_stats.db`) lives in the named persistent volume (`nta_data`), separate from the container image. Rebuilding or replacing the container **never deletes `nta_data`** as long as you do not pass `-v` to `down` or `volume rm`.
+
+Schema migrations (`_migrate_db` in `src/database.py`) and weekly GTFS Static schedule refreshes run **automatically on startup** against the existing database in `nta_data`.
+
+### Recommended Update Steps (Security Patches & Code Updates)
+
+1. **Pull the latest code:**
+   ```bash
+   git pull
+   ```
+
+2. **Optional backup of the SQLite DB before updating:**
+   ```bash
+   podman exec nta-poller sqlite3 /app/data/nta_stats.db ".backup /app/data/nta_stats.db.bak"
+   ```
+
+3. **Rebuild the image with the latest base OS & Python security patches (`--pull --no-cache`):**
+   ```bash
+   podman compose build --pull --no-cache
+   # (or with Docker: docker compose build --pull --no-cache)
+   ```
+
+4. **Replace the running container while keeping the `nta_data` volume intact:**
+   ```bash
+   podman rm -f nta-poller
+   podman compose up -d
+   # (or with Docker: docker compose up -d)
+   ```
+
+5. **Verify startup, migrations, and polling:**
+   ```bash
+   podman logs -f nta-poller
+   ```
+
+> [!IMPORTANT]
+> Never run `podman compose down -v` or `docker compose down -v` when updating—the `-v` flag deletes the `nta_data` persistent volume and all collected telemetry.
 
 ---
 
