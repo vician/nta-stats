@@ -61,17 +61,23 @@ class NTAPoller:
         self.trip_updates_url = "https://api.nationaltransport.ie/gtfsr/v2/TripUpdates"
         self.vehicles_url = "https://api.nationaltransport.ie/gtfsr/v2/Vehicles"
 
-    def ensure_static_data(self) -> None:
-        """Verify static schedule data is present; if not, ingest it."""
-        cursor = self.conn.execute("SELECT COUNT(*) FROM static_trips;")
-        count = cursor.fetchone()[0]
-        if count == 0:
-            logger.info("No static GTFS data found. Downloading initial schedule...")
+    def ensure_static_data(self, max_age_seconds: int = 7 * 86400) -> None:
+        """Verify static schedule data is present and fresh; refresh weekly."""
+        count = self.conn.execute("SELECT COUNT(*) FROM static_trips;").fetchone()[0]
+        row = self.conn.execute(
+            "SELECT value FROM app_meta WHERE key = 'last_static_refresh';"
+        ).fetchone()
+        last_refresh = int(row[0]) if row else 0
+        age = time.time() - last_refresh
+
+        if count == 0 or age > max_age_seconds:
+            reason = "no static data found" if count == 0 else f"schedule is {age / 86400:.1f} days old"
+            logger.info("Refreshing GTFS static schedule (%s)...", reason)
             try:
                 self.static_manager.download_and_ingest()
             except Exception as e:
                 logger.warning(
-                    "Could not download initial static GTFS (%s). Realtime lookups will rely on cached/sample data.",
+                    "Could not download static GTFS (%s). Realtime lookups will rely on cached data.",
                     e,
                 )
 
@@ -252,11 +258,16 @@ class NTAPoller:
 
         self.ensure_static_data()
 
+        ticks_since_static_check = 0
         while self.running:
             tick_start = time.time()
             try:
+                if ticks_since_static_check >= 60:
+                    self.ensure_static_data()
+                    ticks_since_static_check = 0
                 stats = self.poll_once()
                 logger.info("Poll tick completed: %s", stats)
+                ticks_since_static_check += 1
             except Exception as e:
                 logger.error("Unexpected error during poll tick: %s", e, exc_info=True)
 

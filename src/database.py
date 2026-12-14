@@ -161,6 +161,11 @@ def init_db(conn: sqlite3.Connection) -> None:
 
         CREATE INDEX IF NOT EXISTS idx_stop_daily_stats_date_route 
             ON stop_daily_stats(service_date, route_id);
+
+        CREATE TABLE IF NOT EXISTS app_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
         """)
     _migrate_db(conn)
 

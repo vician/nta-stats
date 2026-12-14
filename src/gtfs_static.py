@@ -239,22 +239,61 @@ class GTFSStaticManager:
                         float(lon_str) if lon_str else None,
                     ))
 
-        # 6. Insert all records in transaction
+        # 6. Upsert all records in transaction (ON CONFLICT avoids FK delete errors on refresh)
         with self.conn:
             self.conn.executemany(
-                "INSERT OR REPLACE INTO static_agencies VALUES (?, ?, ?);",
+                """
+                INSERT INTO static_agencies (agency_id, agency_name, agency_timezone)
+                VALUES (?, ?, ?)
+                ON CONFLICT(agency_id) DO UPDATE SET
+                    agency_name = excluded.agency_name,
+                    agency_timezone = excluded.agency_timezone;
+                """,
                 agency_rows,
             )
             self.conn.executemany(
-                "INSERT OR REPLACE INTO static_routes VALUES (?, ?, ?, ?, ?);",
+                """
+                INSERT INTO static_routes (route_id, agency_id, route_short_name, route_long_name, route_type)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(route_id) DO UPDATE SET
+                    agency_id = excluded.agency_id,
+                    route_short_name = excluded.route_short_name,
+                    route_long_name = excluded.route_long_name,
+                    route_type = excluded.route_type;
+                """,
                 route_rows,
             )
             self.conn.executemany(
-                "INSERT OR REPLACE INTO static_stops VALUES (?, ?, ?, ?, ?);",
+                """
+                INSERT INTO static_stops (stop_id, stop_code, stop_name, stop_lat, stop_lon)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(stop_id) DO UPDATE SET
+                    stop_code = excluded.stop_code,
+                    stop_name = excluded.stop_name,
+                    stop_lat = excluded.stop_lat,
+                    stop_lon = excluded.stop_lon;
+                """,
                 stop_rows,
             )
             self.conn.executemany(
-                "INSERT OR REPLACE INTO static_trips VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+                """
+                INSERT INTO static_trips (
+                    trip_id, route_id, service_id, trip_headsign, direction_id,
+                    scheduled_start_seconds, scheduled_end_seconds,
+                    first_stop_id, last_stop_id, total_stops
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(trip_id) DO UPDATE SET
+                    route_id = excluded.route_id,
+                    service_id = excluded.service_id,
+                    trip_headsign = excluded.trip_headsign,
+                    direction_id = excluded.direction_id,
+                    scheduled_start_seconds = excluded.scheduled_start_seconds,
+                    scheduled_end_seconds = excluded.scheduled_end_seconds,
+                    first_stop_id = excluded.first_stop_id,
+                    last_stop_id = excluded.last_stop_id,
+                    total_stops = excluded.total_stops;
+                """,
                 trip_final_rows,
             )
             if store_stop_times and stop_time_rows:
@@ -262,6 +301,14 @@ class GTFSStaticManager:
                     "INSERT OR REPLACE INTO static_trip_stop_times VALUES (?, ?, ?, ?, ?);",
                     stop_time_rows,
                 )
+            import time as _time
+            self.conn.execute(
+                """
+                INSERT INTO app_meta (key, value) VALUES ('last_static_refresh', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+                """,
+                (str(int(_time.time())),),
+            )
 
         counts["agencies"] = len(agency_rows)
         counts["routes"] = len(route_rows)
